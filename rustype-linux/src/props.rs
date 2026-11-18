@@ -172,7 +172,10 @@ pub fn app_state_mut<'a>(states: &'a mut HashMap<String, bool>, id: &str) -> &'a
 
 /// Runs a program without waiting for it; a thread reaps it so it never becomes a zombie.
 pub fn spawn_and_reap(exe: &str) -> bool {
-    match std::process::Command::new(exe).spawn() {
+    match std::process::Command::new(exe)
+        .stdin(std::process::Stdio::null())
+        .spawn()
+    {
         Ok(mut child) => {
             std::thread::spawn(move || {
                 let _ = child.wait();

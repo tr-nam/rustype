@@ -175,6 +175,8 @@ pub struct IBusService {
     focused: Option<String>,
     next_ic: u64,
     global: String,
+    /// Shared VN/EN state used when `remember_state_per_app` is off or no app id is known.
+    global_enabled: bool,
     config: Watcher,
     current_app: Option<String>,
     app_states: HashMap<String, bool>,
@@ -190,6 +192,7 @@ impl IBusService {
             focused: None,
             next_ic: 0,
             global: ENGINE_PASSTHROUGH.to_string(),
+            global_enabled: true,
             config: Watcher::new(),
             current_app: None,
             app_states: HashMap::new(),
@@ -228,15 +231,16 @@ impl IBusService {
         }
     }
 
-    /// A signal from the panel owner: PropertyActivate is a menu click for the focused context.
+    /// A signal from the panel owner: PropertyActivate is a menu click. Opening GNOME's top-bar
+    /// menu sends FocusOut first (leaving `self.focused == None`), so panel clicks must still run
+    /// without a focused input context.
     pub fn on_panel_signal(&mut self, bus: &mut Bus, m: &Message) {
         let mut r = m.body_reader();
         let (Ok(name), Ok(state)) = (r.string(), r.u32()) else {
             return;
         };
-        if let Some(path) = self.focused.clone() {
-            self.activate(bus, &path, &name, state);
-        }
+        let path = self.focused.clone();
+        self.activate(bus, path.as_deref(), &name, state);
     }
 
     /// A connection went away: its input contexts go with it.
@@ -380,6 +384,7 @@ impl IBusService {
     fn rustype_method(&mut self, bus: &mut Bus, m: &Message, member: &str) -> R {
         match member {
             "SetFocusApp" => {
+                self.config.refresh();
                 let app = m.body_reader().string().ok();
                 self.current_app = app.clone();
                 let enabled = self.app_enabled();
@@ -393,20 +398,36 @@ impl IBusService {
                     }
                     self.emit(bus, &p, outs);
                 }
+                if self.global == ENGINE_RUSTYPE {
+                    let focused = self.focused.clone();
+                    self.ic_and_panel(
+                        bus,
+                        focused.as_deref(),
+                        "UpdateProperty",
+                        &input_mode_body(enabled),
+                    );
+                    bus.call_name(PANEL_NAME, PANEL_PATH, PANEL_IFACE, "StateChanged", "", &[]);
+                }
                 bus.reply(IBUS_NAME, m, "", &[]);
             }
             "ToggleState" => {
+                self.config.refresh();
                 if self.app_is_off() {
                     bus.reply(IBUS_NAME, m, "b", &body_bool(false));
                     return Ok(());
                 }
-                let new_state = match self.current_app.clone() {
-                    Some(app) => {
+                let new_state = if self.config.current.remember_state_per_app {
+                    if let Some(app) = self.current_app.clone() {
                         let cur = app_state_mut(&mut self.app_states, &app);
                         *cur = !*cur;
                         *cur
+                    } else {
+                        self.global_enabled = !self.global_enabled;
+                        self.global_enabled
                     }
-                    None => true,
+                } else {
+                    self.global_enabled = !self.global_enabled;
+                    self.global_enabled
                 };
                 let paths: Vec<String> = self.ctxs.keys().cloned().collect();
                 for p in paths {
@@ -416,14 +437,29 @@ impl IBusService {
                     }
                     self.emit(bus, &p, outs);
                 }
+                if self.global == ENGINE_RUSTYPE {
+                    let focused = self.focused.clone();
+                    self.ic_and_panel(
+                        bus,
+                        focused.as_deref(),
+                        "UpdateProperty",
+                        &input_mode_body(new_state),
+                    );
+                    bus.call_name(PANEL_NAME, PANEL_PATH, PANEL_IFACE, "StateChanged", "", &[]);
+                }
                 bus.reply(IBUS_NAME, m, "b", &body_bool(new_state));
             }
             "GetState" => {
                 // Read only: an app we have not seen is reported as enabled and not stored.
-                let state = match &self.current_app {
-                    _ if self.app_is_off() => false,
-                    Some(app) => *self.app_states.get(app).unwrap_or(&true),
-                    None => true,
+                let state = if self.app_is_off() {
+                    false
+                } else if self.config.current.remember_state_per_app {
+                    match &self.current_app {
+                        Some(app) => *self.app_states.get(app).unwrap_or(&true),
+                        None => self.global_enabled,
+                    }
+                } else {
+                    self.global_enabled
                 };
                 bus.reply(IBUS_NAME, m, "b", &body_bool(state));
             }
@@ -575,7 +611,7 @@ impl IBusService {
             "PropertyActivate" => {
                 let name = r.string()?;
                 let state = r.u32()?;
-                self.activate(bus, path, &name, state);
+                self.activate(bus, Some(path), &name, state);
                 bus.reply(IBUS_NAME, m, "", &[]);
             }
             "SetEngine" => {
@@ -676,8 +712,9 @@ impl IBusService {
             == Mode::Off
     }
 
-    /// Per-app on/off as ibus.rs keeps it: a remembered state for the focused app, else on. An
-    /// app where Vietnamese is always off is off, and its remembered state is left alone.
+    /// Per-app on/off when `remember_state_per_app` is enabled and an app id is known; otherwise
+    /// the shared `global_enabled` state. An app where Vietnamese is always off is always off,
+    /// leaving remembered states untouched.
     fn app_enabled(&mut self) -> bool {
         if self.app_is_off() {
             return false;
@@ -687,7 +724,7 @@ impl IBusService {
                 return *app_state_mut(&mut self.app_states, &app);
             }
         }
-        true
+        self.global_enabled
     }
 
     /// A fresh engine for a context: rustype gets an Ime, anything else is passthrough.
@@ -757,8 +794,8 @@ impl IBusService {
         if has_ime {
             let mut pw = Writer::new();
             write_prop_list(&mut pw, enabled, cfg.telex.input_method);
-            self.ic_and_panel(bus, path, "RegisterProperties", &pw.buf);
-            self.ic_and_panel(bus, path, "UpdateProperty", &input_mode_body(enabled));
+            self.ic_and_panel(bus, Some(path), "RegisterProperties", &pw.buf);
+            self.ic_and_panel(bus, Some(path), "UpdateProperty", &input_mode_body(enabled));
         }
         bus.call_name(
             PANEL_NAME,
@@ -843,21 +880,21 @@ impl IBusService {
         handled
     }
 
-    /// Menu and client property clicks: the same behaviour as ibus.rs's PropertyActivate.
-    fn activate(&mut self, bus: &mut Bus, path: &str, name: &str, state: u32) {
+    /// Menu and client property clicks: works with or without a focused input context.
+    fn activate(&mut self, bus: &mut Bus, path: Option<&str>, name: &str, state: u32) {
         match name {
             "InputMode" => {
+                self.config.refresh();
                 if self.app_is_off() {
+                    self.ic_and_panel(bus, path, "UpdateProperty", &input_mode_body(false));
+                    bus.call_name(PANEL_NAME, PANEL_PATH, PANEL_IFACE, "StateChanged", "", &[]);
                     return;
                 }
-                let Some(cur) = self
-                    .ctxs
-                    .get(path)
+                let cur = path
+                    .and_then(|p| self.ctxs.get(p))
                     .and_then(|c| c.ime.as_ref())
                     .map(|ime| ime.is_enabled())
-                else {
-                    return;
-                };
+                    .unwrap_or_else(|| self.app_enabled());
                 let new_state = if state == PROP_STATE_CHECKED {
                     true
                 } else if state == PROP_STATE_UNCHECKED {
@@ -865,14 +902,23 @@ impl IBusService {
                 } else {
                     !cur
                 };
-                if let Some(app) = self.current_app.clone() {
-                    *app_state_mut(&mut self.app_states, &app) = new_state;
+                if self.config.current.remember_state_per_app {
+                    if let Some(app) = self.current_app.clone() {
+                        *app_state_mut(&mut self.app_states, &app) = new_state;
+                    } else {
+                        self.global_enabled = new_state;
+                    }
+                } else {
+                    self.global_enabled = new_state;
                 }
-                let mut outs = Vec::new();
-                if let Some(ime) = self.ctxs.get_mut(path).and_then(|c| c.ime.as_mut()) {
-                    ime.set_enabled(new_state, &mut outs);
+                let paths: Vec<String> = self.ctxs.keys().cloned().collect();
+                for p in paths {
+                    let mut outs = Vec::new();
+                    if let Some(ime) = self.ctxs.get_mut(&p).and_then(|c| c.ime.as_mut()) {
+                        ime.set_enabled(new_state, &mut outs);
+                    }
+                    self.emit(bus, &p, outs);
                 }
-                self.emit(bus, path, outs);
                 self.ic_and_panel(bus, path, "UpdateProperty", &input_mode_body(new_state));
                 bus.call_name(PANEL_NAME, PANEL_PATH, PANEL_IFACE, "StateChanged", "", &[]);
             }
@@ -910,8 +956,8 @@ impl IBusService {
             "prop_settings" => {
                 let home = std::env::var("HOME").unwrap_or_default();
                 let candidates = [
-                    "/usr/bin/rustype-settings".to_string(),
                     format!("{home}/.local/bin/rustype-settings"),
+                    "/usr/bin/rustype-settings".to_string(),
                 ];
                 let mut spawned = false;
                 for exe in &candidates {
@@ -938,7 +984,7 @@ impl IBusService {
         outs.retain(|o| !matches!(o, Out::ToggleVietnamese));
         self.send_outs(bus, path, outs);
         if toggle {
-            self.activate(bus, path, "InputMode", TOGGLE_REQUEST);
+            self.activate(bus, Some(path), "InputMode", TOGGLE_REQUEST);
         }
     }
 
@@ -1002,13 +1048,14 @@ impl IBusService {
         }
     }
 
-    /// RegisterProperties / UpdateProperty go to the client's context and to the panel.
-    fn ic_and_panel(&mut self, bus: &mut Bus, path: &str, member: &str, body: &[u8]) {
-        let Some(owner) = self.ctxs.get(path).map(|c| c.owner_unique.clone()) else {
-            return;
-        };
-        let bytes = bus.ibus_signal(&owner, path, IC_IFACE, member, "v", body);
-        bus.queue_unique(&owner, &bytes);
+    /// RegisterProperties / UpdateProperty go to the client's context (if any) and to the panel.
+    fn ic_and_panel(&mut self, bus: &mut Bus, path: Option<&str>, member: &str, body: &[u8]) {
+        if let Some(p) = path {
+            if let Some(owner) = self.ctxs.get(p).map(|c| c.owner_unique.clone()) {
+                let bytes = bus.ibus_signal(&owner, p, IC_IFACE, member, "v", body);
+                bus.queue_unique(&owner, &bytes);
+            }
+        }
         bus.call_name(PANEL_NAME, PANEL_PATH, PANEL_IFACE, member, "v", body);
     }
 }
@@ -1165,7 +1212,7 @@ mod tests {
         key(&mut svc, &mut bus, &path, KEY_SHIFT_L, false);
         key(&mut svc, &mut bus, &path, KEY_SHIFT_L, true);
         key(&mut svc, &mut bus, &path, KEY_CTRL_L, true);
-        svc.activate(&mut bus, &path, "InputMode", TOGGLE_REQUEST);
+        svc.activate(&mut bus, Some(&path), "InputMode", TOGGLE_REQUEST);
         assert!(!enabled(&svc, &path));
         assert!(!svc.app_states.contains_key("org.gnome.Terminal"));
     }
@@ -1181,5 +1228,99 @@ mod tests {
             key(&mut svc, &mut bus, &path, 0x61, false),
             "firefox converts"
         );
+    }
+
+    fn panel_signal(name: &str, state: u32) -> crate::dbus::Message {
+        let mut w = crate::dbus::Writer::new();
+        w.string(name);
+        w.u32(state);
+        crate::dbus::Message {
+            mtype: crate::dbus::SIGNAL,
+            serial: 10,
+            path: Some(PANEL_PATH.into()),
+            interface: Some(PANEL_IFACE.into()),
+            member: Some("PropertyActivate".into()),
+            signature: "su".into(),
+            body: w.buf,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn global_english_mode_persists_across_focus_and_app_changes() {
+        let cfg = Config {
+            remember_state_per_app: false,
+            ..Default::default()
+        };
+        let (mut svc, mut bus, id, path) = setup_with(cfg);
+
+        // Turn off Vietnamese via panel menu.
+        svc.on_panel_signal(&mut bus, &panel_signal("InputMode", PROP_STATE_UNCHECKED));
+        assert!(!enabled(&svc, &path));
+
+        // Moving to another text box or another app must NOT flip back to Vietnamese.
+        bus.peers.get_mut(&id).unwrap().wq.clear();
+        svc.focus_out(&mut bus, &path);
+        svc.focus_in(&mut bus, &path);
+        assert!(!enabled(&svc, &path), "still EN after FocusOut/FocusIn");
+        assert!(contains(&sent(&bus, id), b"EN"));
+        assert!(!key(&mut svc, &mut bus, &path, 0x61, false));
+
+        set_focus_app(&mut svc, &mut bus, "firefox.desktop");
+        assert!(!enabled(&svc, &path), "still EN after SetFocusApp");
+        svc.focus_out(&mut bus, &path);
+        svc.focus_in(&mut bus, &path);
+        assert!(!enabled(&svc, &path), "still EN after focus in new app");
+
+        // Turning back on restores Vietnamese.
+        svc.on_panel_signal(&mut bus, &panel_signal("InputMode", PROP_STATE_CHECKED));
+        assert!(enabled(&svc, &path));
+        assert!(key(&mut svc, &mut bus, &path, 0x61, false));
+    }
+
+    #[test]
+    fn panel_clicks_still_work_when_no_context_is_focused() {
+        let cfg = Config {
+            remember_state_per_app: false,
+            ..Default::default()
+        };
+        let (mut svc, mut bus, id, path) = setup_with(cfg);
+
+        // Simulate GNOME Shell top-bar menu taking focus away before PropertyActivate arrives.
+        svc.focus_out(&mut bus, &path);
+        assert!(svc.focused.is_none());
+
+        // Clicking InputMode off while unfocused must take effect and survive next FocusIn.
+        svc.on_panel_signal(&mut bus, &panel_signal("InputMode", PROP_STATE_UNCHECKED));
+        assert!(!enabled(&svc, &path));
+
+        bus.peers.get_mut(&id).unwrap().wq.clear();
+        svc.focus_in(&mut bus, &path);
+        assert!(!enabled(&svc, &path), "stays EN when app regains focus");
+        assert!(contains(&sent(&bus, id), b"EN"));
+    }
+
+    #[test]
+    fn per_app_state_falls_back_to_global_when_app_unknown() {
+        let (mut svc, mut bus, _id, path) = setup();
+        assert!(svc.current_app.is_none());
+
+        // Turn off via chord while no app id has been reported yet.
+        svc.activate(&mut bus, Some(&path), "InputMode", PROP_STATE_UNCHECKED);
+        assert!(!enabled(&svc, &path));
+
+        svc.focus_out(&mut bus, &path);
+        svc.focus_in(&mut bus, &path);
+        assert!(!enabled(&svc, &path), "stays EN even without SetFocusApp");
+
+        // Once an app id arrives, per-app memory works per app.
+        set_focus_app(&mut svc, &mut bus, "app.one");
+        assert!(enabled(&svc, &path), "unseen app starts enabled");
+        svc.activate(&mut bus, Some(&path), "InputMode", PROP_STATE_UNCHECKED);
+        assert!(!enabled(&svc, &path));
+        set_focus_app(&mut svc, &mut bus, "app.two");
+        assert!(enabled(&svc, &path));
+        set_focus_app(&mut svc, &mut bus, "app.one");
+        assert!(!enabled(&svc, &path), "app.one remembers EN");
     }
 }

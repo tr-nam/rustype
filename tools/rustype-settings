@@ -417,7 +417,9 @@ class RustypeSettingsApp(Adw.Application):
         self.cfg = ConfigManager()
 
     def do_activate(self):
-        win = RustypePreferencesWindow(self, self.cfg)
+        win = self.get_active_window()
+        if win is None:
+            win = RustypePreferencesWindow(self, self.cfg)
         win.present()
 
 
