@@ -524,14 +524,11 @@ impl Telex {
                 return false;
             }
         }
-        if committed
+        let forbidden_open = committed
             && !init.is_empty()
             && fin.is_empty()
-            && in_set(FORBIDDEN_OPEN_NUCLEI, &s.vowel)
-        {
-            return false;
-        }
-        true
+            && in_set(FORBIDDEN_OPEN_NUCLEI, &s.vowel);
+        !forbidden_open
     }
 
     /// After a Backspace on a frozen word: finds the longest raw prefix whose composition is the
