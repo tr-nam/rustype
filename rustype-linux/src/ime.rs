@@ -572,6 +572,23 @@ impl Ime {
         }
     }
 
+    fn finish_word(&mut self, out: &mut Vec<Out>) {
+        let preedit = self.preedit_visible.then(|| self.telex.displayed());
+        let edit = self.telex.finish_word();
+        if let Some(preedit) = preedit {
+            self.hide_preedit(out);
+            let word = if edit.handled { edit.commit } else { preedit };
+            if !word.is_empty() {
+                out.push(Out::Commit(word));
+            }
+        } else if edit.handled
+            && !self.has_selection
+            && (edit.backspaces == 0 || self.delete_fits(edit.backspaces))
+        {
+            self.replace(edit.backspaces, edit.commit, out);
+        }
+    }
+
     /// Reset / focus out. The client already committed a COMMIT-mode preedit itself,
     /// so only the engine state is dropped (committing it here would type it twice).
     pub(crate) fn reset(&mut self, out: &mut Vec<Out>) {
@@ -700,9 +717,13 @@ impl Ime {
                 }
             };
         }
-        // Enter, Tab, Escape, arrows, F-keys, keypad...: end the word and let the app have the key.
-        self.flush_preedit(out);
-        self.telex.reset();
+        // Return, Tab, keypad equivalents and ISO Left Tab are native word boundaries.
+        if matches!(keyval, 0xff0d | 0xff09 | 0xff8d | 0xff89 | 0xfe20) {
+            self.finish_word(out);
+        } else {
+            self.flush_preedit(out);
+            self.telex.reset();
+        }
         self.model.clear();
         self.sentence_break();
         false
@@ -861,8 +882,8 @@ impl Ime {
     fn printable_preedit(&mut self, ch: char, out: &mut Vec<Out>) -> bool {
         let before = self.telex.displayed();
         let r = self.telex.key(ch);
-        // A VNI digit that was consumed as a mark keeps the word open.
-        if ch.is_alphabetic() || (r.handled && !self.telex.is_empty()) {
+        // VNI digits can stay in the word as marks or literal characters.
+        if !self.telex.is_empty() {
             self.show_preedit(out);
             return true;
         }
@@ -967,6 +988,42 @@ mod tests {
         let handled = ime.process_key(KEY_RETURN, 0, 0, &mut out);
         assert!(!handled);
         assert_eq!(out, vec![Out::HidePreedit, Out::Commit("việt".into())]);
+    }
+
+    #[test]
+    fn preedit_finalizes_manual_edits_and_opt_in_restore_on_all_boundaries() {
+        for auto_restore_english in [false, true] {
+            for (input_method, input, word) in [
+                (rustype_core::telex::InputMethod::Telex, "tacsz", "tac"),
+                (rustype_core::telex::InputMethod::Telex, "tesst", "test"),
+                (
+                    rustype_core::telex::InputMethod::Telex,
+                    "test",
+                    if auto_restore_english { "test" } else { "tét" },
+                ),
+                (rustype_core::telex::InputMethod::Vni, "ca100", "ca0"),
+            ] {
+                let mut cfg = Config::default();
+                cfg.telex.auto_restore_english = auto_restore_english;
+                cfg.telex.input_method = input_method;
+                for (key, separator) in [
+                    (' ' as u32, " "),
+                    ('.' as u32, "."),
+                    (KEY_RETURN, ""),
+                    (0xff09, ""),
+                ] {
+                    let mut ime = Ime::new(&cfg);
+                    ime.set_capabilities(0x9);
+                    keys(&mut ime, input);
+                    let mut out = Vec::new();
+                    assert_eq!(ime.process_key(key, 0, 0, &mut out), !separator.is_empty());
+                    assert_eq!(
+                        out,
+                        vec![Out::HidePreedit, Out::Commit(format!("{word}{separator}"))]
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -1863,6 +1920,23 @@ mod tests {
         fn type_text(&mut self, s: &str) {
             for ch in s.chars() {
                 self.key(ch);
+            }
+        }
+    }
+
+    #[test]
+    fn native_boundary_applies_opt_in_restore_in_surrounding_text() {
+        for (input, expected) in [("test", "test"), ("tacsz", "tac")] {
+            for key in [KEY_RETURN, 0xff09] {
+                let mut field = Plain::new();
+                let mut cfg = Config::default();
+                cfg.telex.auto_restore_english = true;
+                field.ime.apply_config(&cfg);
+                field.type_text(input);
+                let mut out = Vec::new();
+                assert!(!field.ime.process_key(key, 0, 0, &mut out));
+                field.apply(out);
+                assert_eq!(field.text, expected);
             }
         }
     }

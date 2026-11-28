@@ -21,7 +21,7 @@ pub enum InputMethod {
 pub struct Config {
     /// false: hòa, khỏe, thúy (phổ biến). true: hoà, khoẻ, thuý (kiểu mới).
     pub modern_orthography: bool,
-    /// Turn words that are not valid Vietnamese back into the raw keys on the word boundary.
+    /// Restore English exceptions and ambiguous double-key sequences at the word boundary.
     pub auto_restore_english: bool,
     /// Input method: Telex or VNI.
     pub input_method: InputMethod,
@@ -45,7 +45,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             modern_orthography: false,
-            auto_restore_english: true,
+            auto_restore_english: false,
             input_method: InputMethod::Telex,
             custom_words: Vec::new(),
             macros: HashMap::new(),
@@ -82,6 +82,7 @@ struct PrevWord {
     chars: Vec<char>,
     tone: u8,
     disabled: bool,
+    tone_removed: bool,
 }
 
 struct Split {
@@ -98,6 +99,7 @@ pub struct Telex {
     tone: u8,
     disabled: bool,
     has_backspaced: bool,
+    tone_removed: bool,
     last_mod: Option<char>,
     prev: Option<PrevWord>,
     prev_trailing: usize,
@@ -229,6 +231,7 @@ impl Telex {
             tone: 0,
             disabled: false,
             has_backspaced: false,
+            tone_removed: false,
             last_mod: None,
             prev: None,
             prev_trailing: 0,
@@ -250,6 +253,7 @@ impl Telex {
         self.tone = 0;
         self.disabled = false;
         self.has_backspaced = false;
+        self.tone_removed = false;
         self.last_mod = None;
         self.escape_at = None;
         self.pending = None;
@@ -269,6 +273,7 @@ impl Telex {
             chars: self.chars.clone(),
             tone: self.tone,
             disabled: self.disabled,
+            tone_removed: self.tone_removed,
         });
         self.prev_trailing = 1;
         self.clear_word();
@@ -280,6 +285,7 @@ impl Telex {
             self.chars = p.chars;
             self.tone = p.tone;
             self.disabled = p.disabled;
+            self.tone_removed = p.tone_removed;
             // Editing a finished word: never auto-restore it to English on the next boundary.
             self.has_backspaced = true;
         }
@@ -433,12 +439,6 @@ impl Telex {
         if self.chars.is_empty() {
             return true;
         }
-        if committed {
-            let raw: String = self.raw.iter().map(|&c| lower(c)).collect();
-            if in_set(ENGLISH_COLLISION_WORDS, &raw) {
-                return false;
-            }
-        }
         let skip = self.pending.map(|(p, _)| p);
         let lc: Vec<char> = self
             .chars
@@ -547,15 +547,13 @@ impl Telex {
             self.disabled,
             self.last_mod,
             self.escape_at,
+            self.tone_removed,
         );
         for k in (1..=raw.len()).rev() {
             self.clear_word();
             for &ch in &raw[..k] {
-                if self.cfg.input_method == InputMethod::Vni {
-                    self.process_vni(ch);
-                } else {
-                    self.process_char(ch);
-                }
+                let old = self.displayed();
+                self.process(ch, &old);
             }
             if self.displayed() == target {
                 // The replay set escape_at itself, so a still-frozen prefix can revive again.
@@ -570,6 +568,7 @@ impl Telex {
             self.disabled,
             self.last_mod,
             self.escape_at,
+            self.tone_removed,
         ) = saved;
         self.has_backspaced = true;
     }
@@ -594,10 +593,9 @@ impl Telex {
                 self.clear_word();
                 return KeyResult::pass();
             }
-            // The app erases the last char itself. A word frozen by a double-key escape
-            // ('aa', 'ss', 'ff', ...) is composed again if the rest still matches the screen,
-            // so later keys can change tones. Words disabled as invalid are left as they are.
-            if self.escape_at.is_some() && self.raw.len() <= MAX_WORD_LETTERS {
+            // A frozen word can resume composition if Backspace returns to an explicit edit.
+            if (self.escape_at.is_some() || self.tone_removed) && self.raw.len() <= MAX_WORD_LETTERS
+            {
                 self.revive_frozen();
             }
             return KeyResult::pass();
@@ -654,11 +652,7 @@ impl Telex {
             return KeyResult::pass();
         }
         let old = self.displayed();
-        if is_vni {
-            self.process_vni(ch);
-        } else {
-            self.process_char(ch);
-        }
+        self.process(ch, &old);
         let new = self.displayed();
         let mut appended = old.clone();
         appended.push(ch);
@@ -741,51 +735,52 @@ impl Telex {
             }
             return KeyResult::pass();
         }
+        let mut result = self.end_word(true);
+        if result.handled {
+            result.commit.push(ch);
+        }
+        result
+    }
+
+    /// Finishes a word before a native key such as Enter or Tab. The caller forwards the key.
+    /// Macro expansion is reserved for text separators.
+    pub fn finish_word(&mut self) -> KeyResult {
+        let result = self.end_word(false);
+        self.reset();
+        result
+    }
+
+    fn end_word(&mut self, expand_macros: bool) -> KeyResult {
+        if self.raw.is_empty() && self.chars.is_empty() {
+            return KeyResult::pass();
+        }
         let old = self.displayed();
         let raw: String = self.raw.iter().collect();
 
         // 1. Gõ tắt (Macro)
-        if self.cfg.enable_macro && !self.has_backspaced && !raw.is_empty() {
+        if expand_macros && self.cfg.enable_macro && !self.has_backspaced && !raw.is_empty() {
             if let Some(expanded) = self.find_macro(&raw) {
                 // The expansion is final text: Backspace must not re-open the raw keys.
                 self.clear_word();
                 self.prev = None;
-                let mut commit = expanded;
-                commit.push(ch);
                 return KeyResult {
                     handled: true,
                     backspaces: old.chars().count(),
-                    commit,
+                    commit: expanded,
                 };
             }
         }
 
-        // 2. Tự động trả lại từ tiếng Anh / từ trong custom_words
-        if self.cfg.auto_restore_english && !self.has_backspaced && !raw.is_empty() && old != raw {
-            let raw_lc = raw.to_lowercase();
-            let is_custom = self
-                .cfg
-                .custom_words
-                .iter()
-                .any(|w| w.to_lowercase() == raw_lc);
-            // 'affected', 'arrived': the escape pair is followed by more letters.
-            let escaped_english =
-                self.escape_at.is_some_and(|n| self.raw.len() > n) && !self.deliberate_escape();
-            let restore = is_custom
-                || if self.disabled {
-                    in_set(ENGLISH_COLLISION_WORDS, &raw_lc) || escaped_english
-                } else {
-                    !self.is_valid(true)
-                };
-            if restore {
+        // 2. Validate the completed syllable and optionally restore English exceptions.
+        if !self.has_backspaced && !self.tone_removed && old != raw {
+            let invalid_syllable = !self.disabled && !self.is_valid(true);
+            if invalid_syllable || (self.cfg.auto_restore_english && self.matches_english(&raw)) {
                 self.disable_as_raw();
                 self.commit_word();
-                let mut commit = raw;
-                commit.push(ch);
                 return KeyResult {
                     handled: true,
                     backspaces: old.chars().count(),
-                    commit,
+                    commit: raw,
                 };
             }
         }
@@ -793,14 +788,40 @@ impl Telex {
         KeyResult::pass()
     }
 
-    fn process_vni(&mut self, ch: char) {
+    fn matches_english(&self, raw: &str) -> bool {
+        let raw_lc = raw.to_lowercase();
+        in_set(ENGLISH_COLLISION_WORDS, &raw_lc)
+            || self.cfg.custom_words.iter().any(|w| w.to_lowercase() == raw_lc)
+            // 'affected', 'arrived': the escape pair is followed by more letters.
+            || (self.escape_at.is_some_and(|n| self.raw.len() > n) && !self.deliberate_escape())
+    }
+
+    fn process(&mut self, ch: char, old: &str) {
         self.raw.push(ch);
         if self.disabled {
             self.chars.push(ch);
             return;
         }
-        let restore = self.cfg.auto_restore_english;
+        let check_prefix = match self.cfg.input_method {
+            InputMethod::Telex => self.process_char(ch),
+            InputMethod::Vni => self.process_vni(ch),
+        };
+        if check_prefix && !self.is_valid(false) {
+            if self.tone_removed {
+                // Keep the manual edit when the next character cannot continue this syllable.
+                self.chars = old.chars().chain(std::iter::once(ch)).collect();
+                self.tone = 0;
+                self.disabled = true;
+                self.pending = None;
+            } else {
+                self.disable_as_raw();
+            }
+        }
+    }
 
+    // Returns whether to check the resulting syllable prefix. Escape sequences and some
+    // incomplete vowel combinations are accepted directly.
+    fn process_vni(&mut self, ch: char) -> bool {
         // Dấu đ: 9
         if ch == '9' && !self.chars.is_empty() {
             let c0 = self.chars[0];
@@ -808,12 +829,12 @@ impl Telex {
             if l0 == 'd' {
                 self.chars[0] = cased('đ', c0);
                 self.last_mod = Some('9');
-                return;
+                return false;
             } else if l0 == 'đ' && self.last_mod == Some('9') {
                 self.chars[0] = cased('d', c0);
                 self.chars.push(ch);
                 self.disable_as_literal();
-                return;
+                return false;
             }
         }
 
@@ -832,22 +853,20 @@ impl Telex {
                 if new_tone == 0 {
                     if self.tone != 0 {
                         self.tone = 0;
+                        self.tone_removed = true;
                         self.last_mod = Some('0');
-                        return;
+                        return false;
                     }
                 } else {
                     if self.tone == new_tone && self.last_mod == Some(ch) {
                         self.tone = 0;
                         self.chars.push(ch);
                         self.disable_as_literal();
-                        return;
+                        return false;
                     }
                     self.tone = new_tone;
                     self.last_mod = Some(ch);
-                    if restore && !self.is_valid(false) {
-                        self.disable_as_raw();
-                    }
-                    return;
+                    return true;
                 }
             }
         }
@@ -865,7 +884,7 @@ impl Telex {
                 self.chars.push(ch);
                 self.disable_as_literal();
                 self.last_mod = None;
-                return;
+                return false;
             }
             for &idx in s.vidx.iter().rev() {
                 let cur = self.chars[idx];
@@ -874,10 +893,7 @@ impl Telex {
                         self.chars[idx] = h;
                         if in_set(CIRCUMFLEX_NUCLEI, &self.split().vowel) {
                             self.last_mod = Some('6');
-                            if restore && !self.is_valid(false) {
-                                self.disable_as_raw();
-                            }
-                            return;
+                            return true;
                         }
                         self.chars[idx] = cur;
                     }
@@ -896,7 +912,7 @@ impl Telex {
                 self.chars.push(ch);
                 self.disable_as_literal();
                 self.last_mod = None;
-                return;
+                return false;
             }
             if !s.vidx.is_empty() {
                 for pos in 0..s.vidx.len().saturating_sub(1) {
@@ -905,21 +921,18 @@ impl Telex {
                     if matches!(v1, 'u' | 'ư') && matches!(v2, 'o' | 'ô' | 'ơ') {
                         self.horn_uo(&s, i1, i2);
                         self.last_mod = Some('7');
-                        return;
+                        return false;
                     }
                 }
                 if s.vowel == "ua" && s.initial != "qu" {
                     let i1 = s.vidx[0];
                     self.chars[i1] = cased('ư', self.chars[i1]);
                     self.last_mod = Some('7');
-                    return;
+                    return false;
                 }
                 if self.horn_first_u(&s) {
                     self.last_mod = Some('7');
-                    if restore && !self.is_valid(false) {
-                        self.disable_as_raw();
-                    }
-                    return;
+                    return true;
                 }
                 for (p, &idx) in s.vidx.iter().enumerate().rev() {
                     let vc = self.chars[idx];
@@ -933,18 +946,12 @@ impl Telex {
                                 self.chars[prev_idx] = cased('ư', self.chars[prev_idx]);
                             }
                         }
-                        if restore && !self.is_valid(false) {
-                            self.disable_as_raw();
-                        }
-                        return;
+                        return true;
                     }
                     if matches!(vl, 'u' | 'ư') {
                         self.chars[idx] = cased('ư', vc);
                         self.last_mod = Some('7');
-                        if restore && !self.is_valid(false) {
-                            self.disable_as_raw();
-                        }
-                        return;
+                        return true;
                     }
                 }
             }
@@ -961,7 +968,7 @@ impl Telex {
                 self.chars.push(ch);
                 self.disable_as_literal();
                 self.last_mod = None;
-                return;
+                return false;
             }
             for &idx in s.vidx.iter().rev() {
                 let vc = self.chars[idx];
@@ -969,10 +976,7 @@ impl Telex {
                 if matches!(vl, 'a' | 'ă' | 'â') {
                     self.chars[idx] = cased('ă', vc);
                     self.last_mod = Some('8');
-                    if restore && !self.is_valid(false) {
-                        self.disable_as_raw();
-                    }
-                    return;
+                    return true;
                 }
             }
         }
@@ -981,9 +985,7 @@ impl Telex {
         self.last_mod = None;
         self.fix_open_uo();
 
-        if restore && !self.is_valid(false) {
-            self.disable_as_raw();
-        }
+        true
     }
 
     /// Whether the typed consonants plus `key` can still start a syllable.
@@ -1007,14 +1009,8 @@ impl Telex {
         }
     }
 
-    fn process_char(&mut self, ch: char) {
-        self.raw.push(ch);
-        if self.disabled {
-            self.chars.push(ch);
-            return;
-        }
+    fn process_char(&mut self, ch: char) -> bool {
         let cl = lower(ch);
-        let restore = self.cfg.auto_restore_english;
 
         // Quick Telex: only the second key of a doubled consonant at the very start of a word.
         if self.cfg.quick_telex
@@ -1028,7 +1024,7 @@ impl Telex {
                 self.chars
                     .push(if upper { upper_char(second) } else { second });
                 self.last_mod = None;
-                return;
+                return false;
             }
         }
 
@@ -1049,12 +1045,12 @@ impl Telex {
                 if l0 == 'd' {
                     self.chars[0] = cased('đ', c0);
                     self.last_mod = Some('d');
-                    return;
+                    return false;
                 } else if self.last_mod == Some(cl) {
                     self.chars[0] = cased('d', c0);
                     self.chars.push(ch);
                     self.disable_as_literal();
-                    return;
+                    return false;
                 }
             }
         }
@@ -1066,22 +1062,20 @@ impl Telex {
                 if new_tone == 0 {
                     if self.tone != 0 {
                         self.tone = 0;
+                        self.tone_removed = true;
                         self.last_mod = Some(cl);
-                        return;
+                        return false;
                     }
                 } else {
                     if self.tone == new_tone && self.last_mod == Some(cl) {
                         self.tone = 0;
                         self.chars.push(ch);
                         self.disable_as_literal();
-                        return;
+                        return false;
                     }
                     self.tone = new_tone;
                     self.last_mod = Some(cl);
-                    if restore && !self.is_valid(false) {
-                        self.disable_as_raw();
-                    }
-                    return;
+                    return true;
                 }
             }
             // At least one consonant must precede the key: a word-initial 'f' or 'r' is English
@@ -1095,7 +1089,7 @@ impl Telex {
             {
                 self.chars.push(ch);
                 self.pending = Some((self.chars.len() - 1, new_tone));
-                return;
+                return false;
             }
         }
 
@@ -1115,7 +1109,7 @@ impl Telex {
                             self.raw.pop();
                         }
                         self.last_mod = None;
-                        return;
+                        return false;
                     }
                 }
             }
@@ -1126,10 +1120,7 @@ impl Telex {
                         self.chars[idx] = h;
                         if in_set(CIRCUMFLEX_NUCLEI, &self.split().vowel) {
                             self.last_mod = Some(cl);
-                            if restore && !self.is_valid(false) {
-                                self.disable_as_raw();
-                            }
-                            return;
+                            return true;
                         }
                         // e.g. 'oe' + 'o' is 'oeo' (ngoèo), not 'ôe'.
                         self.chars[idx] = cur;
@@ -1160,7 +1151,7 @@ impl Telex {
                     self.chars.push(ch);
                 }
                 self.disable_as_literal();
-                return;
+                return false;
             }
             if !s.vidx.is_empty() {
                 // uo / uô / ưo + w -> ươ
@@ -1170,7 +1161,7 @@ impl Telex {
                     if matches!(v1, 'u' | 'ư') && matches!(v2, 'o' | 'ô' | 'ơ') {
                         self.horn_uo(&s, i1, i2);
                         self.last_mod = Some('w');
-                        return;
+                        return false;
                     }
                 }
                 // ua + w -> ưa (mưa, chưa), but not after 'qu'.
@@ -1178,14 +1169,11 @@ impl Telex {
                     let i1 = s.vidx[0];
                     self.chars[i1] = cased('ư', self.chars[i1]);
                     self.last_mod = Some('w');
-                    return;
+                    return false;
                 }
                 if self.horn_first_u(&s) {
                     self.last_mod = Some('w');
-                    if restore && !self.is_valid(false) {
-                        self.disable_as_raw();
-                    }
-                    return;
+                    return true;
                 }
                 for (p, &idx) in s.vidx.iter().enumerate().rev() {
                     let vc = self.chars[idx];
@@ -1193,10 +1181,7 @@ impl Telex {
                     if matches!(vl, 'a' | 'ă' | 'â') {
                         self.chars[idx] = cased('ă', vc);
                         self.last_mod = Some('w');
-                        if restore && !self.is_valid(false) {
-                            self.disable_as_raw();
-                        }
-                        return;
+                        return true;
                     }
                     if matches!(vl, 'o' | 'ô' | 'ơ') {
                         self.chars[idx] = cased('ơ', vc);
@@ -1207,18 +1192,12 @@ impl Telex {
                                 self.chars[prev_idx] = cased('ư', self.chars[prev_idx]);
                             }
                         }
-                        if restore && !self.is_valid(false) {
-                            self.disable_as_raw();
-                        }
-                        return;
+                        return true;
                     }
                     if matches!(vl, 'u' | 'ư') {
                         self.chars[idx] = cased('ư', vc);
                         self.last_mod = Some('w');
-                        if restore && !self.is_valid(false) {
-                            self.disable_as_raw();
-                        }
-                        return;
+                        return true;
                     }
                 }
             }
@@ -1227,7 +1206,7 @@ impl Telex {
                 if in_set(VALID_INITIALS, &init) && init != "q" {
                     self.chars.push(cased('ư', ch));
                     self.last_mod = Some('w');
-                    return;
+                    return false;
                 }
             }
         }
@@ -1237,9 +1216,7 @@ impl Telex {
 
         self.fix_open_uo();
 
-        if restore && !self.is_valid(false) {
-            self.disable_as_raw();
-        }
+        true
     }
 
     /// Simulates an app text field: feeds keys ('\u{8}' is Backspace) and returns the text.
@@ -1315,11 +1292,64 @@ mod tests {
 
     #[test]
     fn english_restore() {
+        let mut t = Telex::new(Config {
+            auto_restore_english: true,
+            ..Default::default()
+        });
         for w in [
             "window", "software", "book", "issue", "pass", "user", "docker", "case", "fix", "for",
             "terminal",
         ] {
-            assert_eq!(feed(&format!("{w} ")), format!("{w} "), "word {w}");
+            assert_eq!(t.feed(&format!("{w} ")), format!("{w} "), "word {w}");
+        }
+    }
+
+    #[test]
+    fn default_keeps_syllable_checks_and_supports_manual_escape() {
+        assert_eq!(feed("test. thiss ass "), "tét. this as ");
+        assert_eq!(feed("tacf luow "), "tacf luow ");
+    }
+
+    #[test]
+    fn explicit_tone_removal_survives_word_finalization() {
+        for auto_restore_english in [false, true] {
+            for (input_method, cases) in [
+                (
+                    InputMethod::Telex,
+                    [
+                        ("tacsz", "tac"),
+                        ("tieengsz", "tiêng"),
+                        ("caszz", "caz"),
+                        ("caszz\u{8}s", "cá"),
+                        ("tesst", "test"),
+                    ],
+                ),
+                (
+                    InputMethod::Vni,
+                    [
+                        ("tac10", "tac"),
+                        ("tie6ng10", "tiêng"),
+                        ("ca100", "ca0"),
+                        ("ca100\u{8}1", "cá"),
+                        ("Te11t", "Te1t"),
+                    ],
+                ),
+            ] {
+                let mut t = Telex::new(Config {
+                    input_method,
+                    auto_restore_english,
+                    ..Default::default()
+                });
+                for (input, expected) in cases {
+                    for boundary in [' ', '.', '\n', '\t'] {
+                        assert_eq!(
+                            t.feed(&format!("{input}{boundary}")),
+                            format!("{expected}{boundary}"),
+                            "{input_method:?} restore={auto_restore_english} input={input:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -1341,7 +1371,10 @@ mod tests {
 
     #[test]
     fn escaped_english_restored_when_letters_follow() {
-        let mut t = Telex::new(Config::default());
+        let mut t = Telex::new(Config {
+            auto_restore_english: true,
+            ..Default::default()
+        });
         for (input, want) in [
             ("affected ", "affected "),
             ("arrived ", "arrived "),
@@ -1364,7 +1397,10 @@ mod tests {
 
     #[test]
     fn deliberate_escape_keeps_letters() {
-        let mut t = Telex::new(Config::default());
+        let mut t = Telex::new(Config {
+            auto_restore_english: true,
+            ..Default::default()
+        });
         for (input, want) in [
             ("Tesst ", "Test "),
             ("tesst ", "test "),
@@ -1631,6 +1667,7 @@ mod tests {
     #[test]
     fn custom_english_words() {
         let mut t = Telex::new(Config {
+            auto_restore_english: true,
             custom_words: vec!["this".into(), "test".into()],
             ..Default::default()
         });

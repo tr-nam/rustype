@@ -187,13 +187,10 @@ pub mod win {
             return 1; // Consume key
         }
 
-        // Ctrl/Alt shortcuts, Enter and Esc end the current composition.
+        // Ctrl/Alt shortcuts and Escape end the current composition.
         if is_down
             && !is_modifier
-            && (engine.ctrl_down
-                || engine.alt_down
-                || vk == VK_RETURN as u32
-                || vk == VK_ESCAPE as u32)
+            && (engine.ctrl_down || engine.alt_down || vk == VK_ESCAPE as u32)
         {
             engine.telex.reset();
         }
@@ -204,11 +201,29 @@ pub mod win {
         }
 
         if is_down && !is_modifier {
+            if matches!(vk as u16, VK_RETURN | VK_TAB) {
+                let edit = engine.telex.finish_word();
+                if edit.handled {
+                    // Queue the original key down after the word edit. Its physical key up
+                    // still reaches the application.
+                    let flags = if kbd.flags & LLKHF_EXTENDED != 0 {
+                        KEYEVENTF_EXTENDEDKEY
+                    } else {
+                        0
+                    };
+                    let boundary = make_key_input(vk as u16, kbd.scanCode as u16, flags);
+                    if send_replacement(edit.backspaces, &edit.commit, Some(boundary)) {
+                        return 1;
+                    }
+                }
+                return CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param);
+            }
+
             // Handle Backspace
             if vk == VK_BACK as u32 {
                 let res = engine.telex.backspace();
                 if res.handled {
-                    send_replacement(res.backspaces, &res.commit);
+                    send_replacement(res.backspaces, &res.commit, None);
                     return 1;
                 }
                 return CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param);
@@ -218,7 +233,7 @@ pub mod win {
             if let Some(ch) = vk_to_char(vk, kbd.scanCode) {
                 let res = engine.telex.key(ch);
                 if res.handled {
-                    send_replacement(res.backspaces, &res.commit);
+                    send_replacement(res.backspaces, &res.commit, None);
                     return 1; // Consumed, replacement sent
                 }
             } else {
@@ -270,12 +285,13 @@ pub mod win {
         input
     }
 
-    /// Sends backspaces followed by unicode character commits using Windows SendInput API.
-    unsafe fn send_replacement(backspaces: usize, commit: &str) {
+    /// Sends a text replacement followed by any native boundary key using SendInput.
+    unsafe fn send_replacement(backspaces: usize, commit: &str, boundary: Option<INPUT>) -> bool {
         let utf16_chars: Vec<u16> = commit.encode_utf16().collect();
-        let total_inputs = (backspaces * 2) + (utf16_chars.len() * 2);
+        let total_inputs =
+            (backspaces * 2) + (utf16_chars.len() * 2) + usize::from(boundary.is_some());
         if total_inputs == 0 {
-            return;
+            return true;
         }
 
         let mut inputs: Vec<INPUT> = Vec::with_capacity(total_inputs);
@@ -291,12 +307,13 @@ pub mod win {
             inputs.push(make_key_input(0, u, KEYEVENTF_UNICODE));
             inputs.push(make_key_input(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
         }
+        inputs.extend(boundary);
 
         SendInput(
-            inputs.len() as u32,
+            total_inputs as u32,
             inputs.as_ptr(),
             std::mem::size_of::<INPUT>() as i32,
-        );
+        ) == total_inputs as u32
     }
 
     /// Translates a virtual key code into a unicode character.

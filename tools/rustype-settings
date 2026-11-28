@@ -60,7 +60,7 @@ def get_installed_version() -> str:
                     return token.strip()
         except Exception:
             pass
-    return "0.2.2"
+    return "0.2.3"
 
 
 def strip_comment(line: str) -> str:
@@ -312,7 +312,7 @@ class ConfigManager:
         self.mode = "auto"
         self.input_method = "telex"
         self.modern_orthography = False
-        self.auto_restore_english = True
+        self.auto_restore_english = False
         self.remember_state_per_app = True
         self.enable_macro = False
         self.free_tone_order = True
@@ -482,7 +482,7 @@ class RustypePreferencesWindow(Adw.PreferencesWindow):
 
         self.sw_english = Adw.SwitchRow(
             title="Tự động trả lại từ tiếng Anh",
-            subtitle="Phục hồi window, software, user... khi gõ hết từ",
+            subtitle="Mặc định tắt. Bật để trả lại từ tiếng Anh khi gõ hết từ",
             active=cfg.auto_restore_english,
         )
         self.sw_english.connect(
@@ -606,7 +606,7 @@ class RustypePreferencesWindow(Adw.PreferencesWindow):
 
         self.grp_words = Adw.PreferencesGroup(
             title="Từ tiếng Anh ngoại lệ",
-            description="Các từ này sẽ không bao giờ bị thêm dấu nhầm (ví dụ: this không thành thí, test không thành tét).",
+            description="Khi bật tự khôi phục tiếng Anh, Rustype trả lại các từ này (ví dụ: this, test).",
         )
         page_words.add(self.grp_words)
 

@@ -17,7 +17,7 @@
 - (id)initWithServer:(IMKServer *)server delegate:(id)delegate client:(id)client {
     self = [super initWithServer:server delegate:delegate client:client];
     if (self) {
-        _telex = rustype_telex_new(false, true);
+        _telex = rustype_telex_new(false, false);
     }
     return self;
 }

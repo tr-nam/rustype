@@ -1,5 +1,5 @@
 Name:           rustype
-Version:        0.2.2
+Version:        0.2.3
 Release:        1%{?dist}
 Summary:        Lightweight Vietnamese input method for GNOME (IBus)
 
@@ -72,6 +72,11 @@ install -Dm644 docs/man/rustype-settings.1 %{buildroot}%{_mandir}/man1/rustype-s
 %{_mandir}/man1/*.1*
 
 %changelog
+* Sat Nov 28 2026 Nam Tran <support@namtr.dev> - 0.2.3-1
+- Disable automatic English restoration by default and preserve manual tone removal.
+- Apply word-boundary validation on Enter and Tab.
+- Fix global English mode and panel actions across focus changes on GNOME.
+
 * Mon Nov 09 2026 Nam Tran <support@namtr.dev> - 0.2.2-1
 - Fix a GNOME Shell crash when an application changes a field mid-word.
 

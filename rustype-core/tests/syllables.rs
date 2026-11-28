@@ -229,14 +229,6 @@ fn syllables() -> Vec<Syllable> {
     out
 }
 
-/// English words that the collision list still restores. Their Vietnamese readings
-/// (bôm, kên, dể, pổ, í, ò, ...) are not common words, so the test does not expect them to
-/// compose.
-const NOT_VIETNAMESE: &[&str] = &[
-    "boom", "cheer", "deem", "deer", "door", "keen", "loom", "past", "peer", "poor", "post",
-    "queer", "seem", "soon", "veer", "is", "of", "or", "was", "her", "here",
-];
-
 /// Runs every syllable through one configuration. Returns (checked, failures).
 fn run(input_method: InputMethod, modern: bool) -> (usize, Vec<String>) {
     let mut checked = 0;
@@ -252,9 +244,6 @@ fn run(input_method: InputMethod, modern: bool) -> (usize, Vec<String>) {
                 InputMethod::Telex => s.telex(style),
                 InputMethod::Vni => s.vni(style),
             };
-            if NOT_VIETNAMESE.contains(&keys.to_lowercase().as_str()) {
-                continue;
-            }
             let want = s.expected(modern);
             // Lowercase always; every 7th syllable also all-caps; every 5th capitalised.
             let mut cases = vec![(keys.clone(), want.clone())];
@@ -474,7 +463,7 @@ fn with(simple: bool, quick: bool) -> Config {
 #[test]
 fn simple_telex_on_and_off() {
     for (input, on, off) in [
-        ("was ", "was ", "was "),
+        ("was ", "was ", "ứa "),
         ("win ", "win ", "win "),
         ("w ", "w ", "ư "),
         ("tw ", "tw ", "tư "),

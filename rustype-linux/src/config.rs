@@ -88,8 +88,8 @@ mode = auto
 # false: hòa, khỏe, thúy   true: hoà, khoẻ, thuý
 modern_orthography = false
 
-# Tự trả lại từ tiếng Anh khi gõ window, software, user...
-auto_restore_english = true
+# Bật để tự trả lại từ tiếng Anh khi kết thúc từ
+auto_restore_english = false
 
 # Telex: phím dấu f, j, x gõ trước nguyên âm vẫn được nhận: thfi ra thì
 free_tone_order = true
@@ -115,7 +115,7 @@ remember_state_per_app = true
 # Phím tắt bật/tắt tiếng Việt: ctrl_shift (nhấn Ctrl và Shift cùng lúc, rồi nhả một phím) | off
 toggle_shortcut = ctrl_shift
 
-# Từ tiếng Anh bổ sung (không bị bỏ dấu nhầm):
+# Từ tiếng Anh bổ sung khi bật tự khôi phục:
 # custom_words = this, test, github, cargo, rust
 
 # Cấu hình chế độ riêng cho từng ứng dụng (tuỳ chọn):
@@ -462,7 +462,12 @@ mod tests {
         let c = parse(DEFAULT_FILE);
         assert_eq!(c.mode, Mode::Auto);
         assert!(!c.telex.modern_orthography);
-        assert!(c.telex.auto_restore_english);
+        assert!(!c.telex.auto_restore_english);
+        assert!(
+            parse("auto_restore_english = true")
+                .telex
+                .auto_restore_english
+        );
         assert_eq!(c.toggle_shortcut, ToggleShortcut::CtrlShift);
     }
 

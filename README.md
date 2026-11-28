@@ -10,7 +10,7 @@
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/language-Rust-orange.svg?style=flat-square&logo=rust" alt="Rust"></a>
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-blue.svg?style=flat-square" alt="Platform">
   <a href="https://github.com/tr-nam/rustype/actions/workflows/ci.yml"><img src="https://github.com/tr-nam/rustype/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/tr-nam/rustype/releases"><img src="https://img.shields.io/badge/release-v0.2.2-blue.svg?style=flat-square" alt="Latest Release"></a>
+  <a href="https://github.com/tr-nam/rustype/releases"><img src="https://img.shields.io/badge/release-v0.2.3-blue.svg?style=flat-square" alt="Latest Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg?style=flat-square" alt="License"></a>
 </p>
 
@@ -60,8 +60,8 @@ Con số vòng phím không gồm Mutter, GNOME Shell và ứng dụng, nên l�
 - 🔄 **Nhớ trạng thái bật/tắt theo từng ứng dụng:** như EVKey, Rustype nhớ bạn đang bật tiếng Việt ở trình duyệt hoặc chat, nhưng giữ tiếng Anh khi chuyển sang terminal hoặc IDE.
 - ⌨️ **Telex & VNI với nhiều tính năng:**
   - Đặt dấu kiểu mới (`hoà, khoẻ, thuý`) hoặc kiểu truyền thống (`hòa, khỏe, thúy`).
-  - Tự trả lại từ tiếng Anh phổ biến (`window`, `software`, `docker`, `terminal`...) khi gõ xong.
-  - Gõ đôi phím để thoát dấu (`ss`, `dd`), gõ tắt (Macro) và từ điển riêng (Custom Words).
+  - Gõ đôi phím để thoát dấu, ví dụ `thiss` → `this`. Dùng `z` (Telex) hoặc `0` (VNI) để bỏ dấu thanh.
+  - Gõ tắt (Macro) và tùy chọn tự khôi phục từ tiếng Anh, mặc định tắt, có hỗ trợ từ điển riêng.
 - 🎛️ **Giao diện GTK4 Libadwaita & khay hệ thống:**
   - Bật/tắt tiếng Việt và đổi kiểu gõ từ menu trên thanh GNOME (Linux) hoặc khay hệ thống (Windows).
   - Ứng dụng Cài đặt viết bằng GTK4 + Libadwaita, tự thích ứng chế độ Sáng/Tối theo GNOME HIG.
@@ -148,10 +148,10 @@ File cấu hình tự động được đọc tại `~/.config/rustype/config` (
 mode = auto                 # auto (khuyên dùng) | preedit | direct
 input_method = telex        # telex | vni
 modern_orthography = false  # false: hòa, khỏe, thúy | true: hoà, khoẻ, thuý
-auto_restore_english = true # tự trả lại từ tiếng Anh khi kết thúc từ
+auto_restore_english = false # bật true để tự trả lại từ tiếng Anh khi kết thúc từ
 enable_macro = true         # bật tính năng gõ tắt
 remember_state_per_app = true # nhớ trạng thái bật/tắt theo từng app (như EVKey)
-custom_words = this, test   # danh sách từ tiếng Anh không thêm dấu
+custom_words = this, test   # từ ngoại lệ khi bật tự khôi phục tiếng Anh
 free_tone_order = true      # gõ dấu thanh f, j, x trước nguyên âm: thfi -> thì
 toggle_shortcut = ctrl_shift # ctrl_shift | off: nhấn và thả Ctrl+Shift để bật/tắt tiếng Việt
 simple_telex = false        # w đứng một mình không thành ư; aw, ow, uw vẫn hoạt động

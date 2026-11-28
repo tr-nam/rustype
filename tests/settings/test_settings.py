@@ -271,7 +271,7 @@ DEFAULTS = {
     "mode": "auto",
     "input_method": "telex",
     "modern_orthography": False,
-    "auto_restore_english": True,
+    "auto_restore_english": False,
     "remember_state_per_app": True,
     "enable_macro": False,
     "free_tone_order": True,
@@ -646,7 +646,7 @@ class RobustnessTests(SettingsTestCase):
     def test_unknown_auto_restore_value_keeps_default(self):
         # An unrecognised value keeps the default (config.rs:284-288).
         put(mod.CONFIG_FILE, "auto_restore_english = maybe\n")
-        self.assertTrue(load_cm().auto_restore_english)
+        self.assertFalse(load_cm().auto_restore_english)
 
     def test_empty_macro_value_is_not_a_macro(self):
         # The engine drops a macro line with an empty value (config.rs:356).

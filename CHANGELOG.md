@@ -4,6 +4,16 @@
 
 ## [Chưa phát hành]
 
+## [0.2.3] - 2026-11-28
+
+### Thay đổi
+- Mặc định tắt tự khôi phục tiếng Anh. Kiểm tra âm tiết tiếng Việt hoạt động độc lập. Có thể nhấn lại phím dấu để nhập nó như chữ thường, ví dụ `thiss` cho `this`.
+
+### Sửa lỗi
+- Giữ kết quả bỏ dấu thanh bằng `z` trong Telex hoặc `0` trong VNI khi chốt từ, kể cả khi bật tự khôi phục tiếng Anh.
+- Trên Linux và Windows, Enter và Tab dùng cùng quy tắc kiểm tra âm tiết và khôi phục tiếng Anh như Space và dấu câu.
+- Trên GNOME, chế độ tiếng Anh toàn cục được giữ khi đổi ô gõ. Các mục trên thanh trạng thái vẫn hoạt động khi menu lấy focus.
+
 ## [0.2.2] - 2026-11-09
 
 ### Sửa lỗi

@@ -58,7 +58,7 @@ Nếu một ứng dụng xử lý Surrounding Text không chuẩn (ví dụ mộ
 ```ini
 mode = auto
 modern_orthography = false
-auto_restore_english = true
+auto_restore_english = false
 
 [app_modes]
 org.gnome.Ptyxis = preedit

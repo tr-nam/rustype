@@ -107,9 +107,10 @@ Quy tắc chính:
 
 - **Đặt dấu thanh:** "ươ" thì dấu lên "ơ". Có nguyên âm mang mũ, râu hoặc trăng như â, ơ, ă thì dấu lên nguyên âm đó. Vần hai nguyên âm có âm cuối thì dấu lên nguyên âm sau. Vần "oa", "oe", "uy" không có âm cuối thì dấu lên nguyên âm đầu theo kiểu cũ, hoặc nguyên âm sau theo kiểu mới. Vần ba nguyên âm thì dấu lên nguyên âm giữa.
 - **Dấu móc trên "uu":** gõ `uuw` ra "ưu", và "Luuw" ra "Lưu". Phím móc đặt lên u đầu tiên.
-- **Gõ đôi để thoát:** "ss", "aaa", "ww", "ddd" trả về phím gốc, ví dụ "pass" và "dd".
-- **Kiểm tra chính tả khi đang gõ:** khi chuỗi không còn có thể là tiếng Việt, ví dụ có "f", "j", "w", "z", âm cuối sai, hoặc có hai cụm nguyên âm, từ được trả về đúng các phím đã gõ.
-- **Kiểm tra khi hết từ:** nếu từ đã bị biến đổi mà không phải âm tiết tiếng Việt hoàn chỉnh, hoặc nằm trong danh sách từ tiếng Anh, thì trả lại các phím gốc. Không làm vậy nếu người dùng đã BackSpace trong từ đó.
+- **Gõ đôi để thoát:** nhấn lại phím dấu đang có tác dụng để nhập phím đó như chữ thường, ví dụ `thiss` cho `this`.
+- **Bỏ dấu thanh:** `z` trong Telex và `0` trong VNI bỏ thanh, giữ nguyên mũ, râu và dấu trăng. Kết quả được giữ khi kết thúc từ.
+- **Kiểm tra âm tiết:** lõi kiểm tra chuỗi khi đang gõ và khi kết thúc từ. Nếu chuỗi bị biến đổi không hợp lệ, lõi dùng phím gốc. Lệnh bỏ dấu thanh và Backspace ưu tiên kết quả người dùng đã sửa khi kết thúc từ.
+- **Tự khôi phục tiếng Anh:** mặc định tắt. Khi bật, lõi cũng có thể trả lại phím gốc cho các từ trong danh sách ngoại lệ hoặc các chuỗi gõ đôi khớp với quy tắc nhận diện tiếng Anh.
 
 Hành vi mong đợi được ghi trong `rustype-core/tests/golden.tsv`. Đây là bộ kết quả chuẩn dùng để phát hiện hồi quy: mỗi dòng là một chuỗi phím và chữ phải hiện ra. `cargo test` kiểm tra toàn bộ. Bộ này cho biết một lần sửa luật có đổi kết quả nào không, không phải là số đo độ chính xác tiếng Việt.
 

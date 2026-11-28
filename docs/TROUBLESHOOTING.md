@@ -66,11 +66,12 @@ Sửa xong, bấm sang ô gõ khác là có hiệu lực.
 
 ## Từ tiếng Anh bị thêm dấu
 
-Rustype tự trả lại nhiều từ tiếng Anh như "window", "user", "software". Một số từ tiếng Anh lại cũng là âm tiết tiếng Việt hợp lệ, ví dụ "this" thành "thí", nên không trả lại được.
+Rustype mặc định tắt tự khôi phục tiếng Anh. Ví dụ, `this` sẽ cho `thí` khi gõ Telex.
 
-- Gõ phím dấu hai lần để bỏ dấu: gõ "thiss" sẽ ra "this".
-- Gõ đoạn dài tiếng Anh thì nhấn Super+Space để chuyển sang bàn phím tiếng Anh.
-- Muốn tắt hẳn việc tự trả lại từ tiếng Anh: đặt `auto_restore_english = false`.
+- Gõ lại phím dấu để nhập nó như chữ thường. Ví dụ, `thiss` cho `this`.
+- Dùng `z` trong Telex hoặc `0` trong VNI để bỏ dấu thanh. Ví dụ, `tieengsz` cho `tiêng`.
+- Nhấn và thả `Ctrl+Shift` để chuyển chế độ gõ khi nhập một đoạn tiếng Anh.
+- Đặt `auto_restore_english = true` nếu muốn bật lại tính năng tự khôi phục. Cấu hình đã lưu tiếp tục dùng giá trị hiện có.
 
 ## Muốn đổi kiểu gõ giữa Telex và VNI
 

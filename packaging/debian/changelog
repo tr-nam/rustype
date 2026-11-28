@@ -1,3 +1,13 @@
+rustype (0.2.3-1) unstable; urgency=medium
+
+  * Disable automatic English restoration by default and preserve explicit
+    tone removal with Telex and VNI.
+  * Apply word-boundary validation on Enter and Tab.
+  * Keep global English mode across focus changes and handle GNOME panel
+    actions without a focused input context.
+
+ -- Nam Tran <support@namtr.dev>  Sat, 28 Nov 2026 20:57:32 +0700
+
 rustype (0.2.2-1) unstable; urgency=medium
 
   * Fix a GNOME Shell crash on GNOME 46 and 47 when an application changes

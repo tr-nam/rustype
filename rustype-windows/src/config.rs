@@ -24,7 +24,7 @@ impl Default for WinConfig {
             enabled: true,
             input_method: InputMethod::Telex,
             modern_orthography: false,
-            auto_restore_english: true,
+            auto_restore_english: false,
             switch_shortcut: SwitchShortcut::CtrlShift,
         }
     }
